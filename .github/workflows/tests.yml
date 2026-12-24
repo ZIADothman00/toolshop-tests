@@ -22,10 +22,12 @@ jobs:
       - run: pip install -r requirements.txt
       - if: matrix.suite == 'ui'
         run: playwright install --with-deps chrome
-      - run: pytest -m ${{ matrix.suite }} --html=reports/${{ matrix.suite }}.html --self-contained-html
+      - run: pytest -m ${{ matrix.suite }} --html=reports/${{ matrix.suite }}.html --self-contained-html --screenshot only-on-failure --maxfail 3
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: report-${{ matrix.suite }}
-          path: reports/
+          path: |
+            reports/
+            test-results/
 
