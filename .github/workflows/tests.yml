@@ -6,13 +6,10 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  # The API tests run against the public practice site.
+  api:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [api, ui]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -20,14 +17,64 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
-      - if: matrix.suite == 'ui'
-        run: playwright install --with-deps chrome
-      - run: pytest -m ${{ matrix.suite }} --html=reports/${{ matrix.suite }}.html --self-contained-html --screenshot only-on-failure --maxfail 3
+      - run: pytest -m api --html=reports/api.html --self-contained-html
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: report-${{ matrix.suite }}
+          name: report-api
+          path: reports/
+
+  # The public site asks CI machines to prove they are human, so the UI tests
+  # run against a temporary copy of the shop, started with Docker.
+  ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      API_URL: http://localhost:8091
+      SPRINT: sprint5
+      DISABLE_LOGGING: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the shop
+        uses: actions/checkout@v4
+        with:
+          repository: testsmith-io/practice-software-testing
+          ref: 296d0fb21366e36fa8feab0b1f1c6127ca1fe004
+          path: shop
+          persist-credentials: false
+      - name: Start the shop
+        working-directory: shop
+        run: docker compose -f docker-compose.yml up -d
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: playwright install --with-deps chrome
+      - name: Install the shop's API and fill its database
+        working-directory: shop
+        run: |
+          docker compose exec -T -u root laravel-api composer install --no-dev --optimize-autoloader --ignore-platform-req=ext-ffi
+          for i in $(seq 30); do
+            docker compose exec -T mariadb mysqladmin ping -h localhost -u root -proot --silent && break
+            sleep 2
+          done
+          docker compose exec -T laravel-api php artisan migrate:fresh --seed --force
+          curl -fsS "$API_URL/products" -o /dev/null
+      - name: Wait for the shop's web page
+        run: timeout 420 bash -c 'until curl -fs http://localhost:4200 -o /dev/null; do sleep 3; done'
+      - run: >
+          pytest -m ui --base-url http://localhost:4200
+          --screenshot only-on-failure --maxfail 3
+          --html=reports/ui.html --self-contained-html
+      - name: Show the shop's logs
+        if: failure()
+        working-directory: shop
+        run: docker compose ps -a; docker compose logs --tail 60
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: report-ui
           path: |
             reports/
             test-results/
-
