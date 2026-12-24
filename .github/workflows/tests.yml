@@ -60,7 +60,10 @@ jobs:
             sleep 2
           done
           docker compose exec -T laravel-api php artisan migrate:fresh --seed --force
-          curl -fsS "$API_URL/products" -o /dev/null
+          # The web server's user must be able to write its cache and logs.
+          docker compose exec -T -u root laravel-api chmod -R a+rwX storage bootstrap/cache
+          curl -sS --fail-with-body -H "Accept: application/json" "$API_URL/products" -o products.json \
+            || { head -c 1500 products.json; exit 1; }
       - name: Wait for the shop's web page
         run: timeout 420 bash -c 'until curl -fs http://localhost:4200 -o /dev/null; do sleep 3; done'
       - run: >
